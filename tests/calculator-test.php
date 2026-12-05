@@ -6,6 +6,7 @@
 
 define( 'ABSPATH', __DIR__ );
 require __DIR__ . '/../kbroo-bills/includes/class-kbroo-bills-calculator.php';
+require __DIR__ . '/../kbroo-bills/includes/class-kbroo-bills-csv.php';
 
 $failures = 0;
 function check( $label, $expected, $actual ) {
@@ -120,6 +121,72 @@ $broke = new Kbroo_Bills_Calculator(
 $bf    = $broke->forecast();
 check( 'lowest balance', 50 - 80 * 12, $bf['lowest_balance'] );
 check( 'shortfall', 80 * 12 - 50, $bf['shortfall'] );
+
+// Domains.
+function domain( $name, $date, $cost, $price, $client_id = 1, $years = 1, $active = 1 ) {
+	return array(
+		'name'         => $name,
+		'client_id'    => $client_id,
+		'client_name'  => $client_id ? 'Client' : '',
+		'renewal_date' => $date,
+		'years'        => $years,
+		'cost'         => $cost,
+		'price'        => $price,
+		'active'       => $active,
+	);
+}
+
+$domains = array(
+	domain( 'client.co.uk', '2027-04-20', 8, 12 ),
+	domain( 'mine.uk', '2027-05-19', 6, 0, 0 ),
+	domain( 'twoyear.com', '2028-09-25', 20, 30, 1, 2 ),
+	domain( 'free.com', '2026-07-01', 0, 15, 0 ),
+	domain( 'lapsed.uk', '2026-11-13', 7, 10, 1, 1, 0 ),
+);
+$dc      = new Kbroo_Bills_Calculator( array(), array(), $settings, $domains );
+$ds      = $dc->annual_summary();
+check( 'domains counted (inactive and no-client £0 cost skipped)', 3, $ds['domain_count'] );
+check( 'domain costs per year (2-year domain spread)', 8 + 6 + 10, $ds['bills_domains'] );
+check( 'domain income per year', 12 + 15, $ds['domain_income'] );
+check( 'domain fees per year', 0.38 + 0.65 / 2, $ds['domain_fees'] );
+check( 'domain profit', 27 - 0.705 - 24, $ds['domain_profit'] );
+check( 'set aside includes domains', 24 / 12, $ds['set_aside_month'] );
+
+$de = $dc->events();
+$pick = function ( $type, $date ) use ( $de ) {
+	return array_values( array_filter( $de, function ( $e ) use ( $type, $date ) { return $type === $e['type'] && $date === $e['date']; } ) );
+};
+check( 'renewal cost on anniversary in window', -8, $pick( 'domain', '2026-04-20' )[0]['amount'] );
+check( 'client payout 3 days after renewal, less fee', 11.62, $pick( 'income', '2026-04-23' )[0]['amount'] );
+check( 'own domain has cost but no income', 0, count( $pick( 'income', '2026-05-22' ) ) );
+check( 'two-yearly domain renews in 2026 (2028 - 2)', -20, $pick( 'domain', '2026-09-25' )[0]['amount'] );
+check( 'inactive domain ignored', 0, count( $pick( 'domain', '2026-11-13' ) ) );
+
+$leap = new Kbroo_Bills_Calculator( array(), array(), $settings, array( domain( 'leap.uk', '2028-02-29', 5, 0, 0 ) ) );
+check( '29 Feb renewal falls on 28 Feb in 2026', 1, count( array_filter( $leap->events(), function ( $e ) { return '2026-02-28' === $e['date']; } ) ) );
+check( 'next renewal after today', 1, (int) ( '2027-02-28' === $leap->next_renewal( domain( 'leap.uk', '2028-02-29', 5, 0, 0 ), '2026-03-01' ) ) );
+check( 'next renewal of a 2-yearly domain', 1, (int) ( '2026-09-25' === $dc->next_renewal( $domains[2], '2026-01-01' ) ) );
+
+$fd = $dc->forecast();
+check( 'domain cost counted as bills in April', 8, $fd['months']['2026-04']['bills'] );
+
+// Domain CSV import.
+$csv = "\xEF\xBB\xBFPrimary Domain,Renewal Date,Auto Renewal,Hosting Package\n"
+	. "AdventurePods.co.uk,12-11-2027,1 Year,No hosting package\n"
+	. "jmbodley.com,04-02-2028,Off,No hosting package\n"
+	. "\"kbroo.com\",25/09/2027,On,Linux Pro+\n"
+	. "not a domain,01-01-2027,On,\n"
+	. "bad-date.uk,31-02-2027,On,\n"
+	. "iso.uk,2027-03-05,On,\n";
+$parsed = Kbroo_Bills_Csv::parse_domains( $csv );
+check( 'csv rows read (bad name and impossible date skipped)', 4, count( $parsed['domains'] ) );
+check( 'csv lower-cases names and reads UK dates', 1, (int) ( 'adventurepods.co.uk' === $parsed['domains'][0]['name'] && '2027-11-12' === $parsed['domains'][0]['renewal_date'] ) );
+check( 'csv auto renew off -> inactive', 0, $parsed['domains'][1]['active'] );
+check( 'csv slash dates and quotes', 1, (int) ( 'kbroo.com' === $parsed['domains'][2]['name'] && '2027-09-25' === $parsed['domains'][2]['renewal_date'] ) );
+check( 'csv ISO dates', 1, (int) ( '2027-03-05' === $parsed['domains'][3]['renewal_date'] ) );
+$semi = Kbroo_Bills_Csv::parse_domains( "Domain;Expiry date\nfoo.uk;1-2-2027\n" );
+check( 'csv semicolons and single-digit dates', 1, (int) ( '2027-02-01' === $semi['domains'][0]['renewal_date'] ) );
+check( 'csv without usable columns', 1, (int) ( 'columns' === Kbroo_Bills_Csv::parse_domains( "a,b\n1,2\n" )['error'] ) );
 
 echo $failures ? "\n{$failures} failure(s)\n" : "\nAll checks passed\n";
 exit( $failures ? 1 : 0 );

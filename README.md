@@ -33,11 +33,34 @@ zip -r kbroo-bills.zip kbroo-bills
 | Dashboard | Totals, advice, month-by-month table, next 30 days and the full statement |
 | Clients | Who pays you, how much (before Stripe fees), monthly or yearly, and on which day |
 | Bills | What you pay, monthly or yearly, and on which day |
+| Domains | Domain names: which client they belong to, renewal date, what you pay and what you charge. Can import the list from 20i |
 | One-off entries | Transfers, refunds, one-off purchases or corrections to match the bank |
 | Settings | Start date and bank balance, Stripe fee (default 1.5% + 20p), payout delay in days |
 
 When the forecast drifts away from what your bank shows, go to **Settings**,
 set the start date to today and the start balance to your real balance.
+
+## Domains
+
+Each domain has a renewal date, how often it renews (every 1–10 years), what you
+pay for it, and optionally a client and what you charge them.
+
+- **Your cost:** goes out on the renewal date, repeating every 1, 2 or more years.
+- **The client's charge:** treated as charged on the renewal date. It reaches the bank
+  after the Stripe payout delay, minus Stripe's fee.
+- **Your own domains:** leave the client as "None". They only cost money.
+- **Lapsed domains:** untick **Renewing** for a domain you're letting lapse.
+- **Yearly totals:** domains that renew every few years are spread evenly over those
+  years.
+
+**Import from 20i:** in My20i go to **Manage Domains**, click **Download as .csv** at the
+bottom of the list, and upload the file on the Domains screen.
+- New domains are added with no prices, ready for you to fill in.
+- Domains already in the list only get their renewal date updated.
+- Domains with auto-renew off are imported as not renewing.
+
+If you previously added domains as Bills (for example "Kbroo domain"), delete those
+bills once the domains are set up, or they'll be counted twice.
 
 ## Viewing it on the website
 

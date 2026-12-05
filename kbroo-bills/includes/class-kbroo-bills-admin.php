@@ -13,7 +13,7 @@ class Kbroo_Bills_Admin {
 		add_action( 'admin_menu', array( $this, 'menu' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'assets' ) );
 
-		foreach ( array( 'save_item', 'delete_item', 'save_oneoff', 'delete_oneoff', 'save_settings', 'import_example' ) as $action ) {
+		foreach ( array( 'save_item', 'delete_item', 'save_domain', 'delete_domain', 'import_domains', 'save_oneoff', 'delete_oneoff', 'save_settings', 'import_example' ) as $action ) {
 			add_action( 'admin_post_kbroo_bills_' . $action, array( $this, 'handle_' . $action ) );
 		}
 	}
@@ -23,6 +23,7 @@ class Kbroo_Bills_Admin {
 		add_submenu_page( 'kbroo-bills', __( 'Dashboard', 'kbroo-bills' ), __( 'Dashboard', 'kbroo-bills' ), self::CAP, 'kbroo-bills', array( $this, 'page_dashboard' ) );
 		add_submenu_page( 'kbroo-bills', __( 'Clients', 'kbroo-bills' ), __( 'Clients', 'kbroo-bills' ), self::CAP, 'kbroo-bills-clients', array( $this, 'page_clients' ) );
 		add_submenu_page( 'kbroo-bills', __( 'Bills', 'kbroo-bills' ), __( 'Bills', 'kbroo-bills' ), self::CAP, 'kbroo-bills-bills', array( $this, 'page_bills' ) );
+		add_submenu_page( 'kbroo-bills', __( 'Domains', 'kbroo-bills' ), __( 'Domains', 'kbroo-bills' ), self::CAP, 'kbroo-bills-domains', array( $this, 'page_domains' ) );
 		add_submenu_page( 'kbroo-bills', __( 'One-off entries', 'kbroo-bills' ), __( 'One-off entries', 'kbroo-bills' ), self::CAP, 'kbroo-bills-oneoffs', array( $this, 'page_oneoffs' ) );
 		add_submenu_page( 'kbroo-bills', __( 'Settings', 'kbroo-bills' ), __( 'Settings', 'kbroo-bills' ), self::CAP, 'kbroo-bills-settings', array( $this, 'page_settings' ) );
 	}
@@ -42,8 +43,8 @@ class Kbroo_Bills_Admin {
 		check_admin_referer( $nonce_action );
 	}
 
-	private function back( $page, $message ) {
-		wp_safe_redirect( add_query_arg( array( 'page' => $page, 'kb_msg' => $message ), admin_url( 'admin.php' ) ) );
+	private function back( $page, $message, array $extra = array() ) {
+		wp_safe_redirect( add_query_arg( array_merge( array( 'page' => $page, 'kb_msg' => $message ), $extra ), admin_url( 'admin.php' ) ) );
 		exit;
 	}
 
@@ -52,10 +53,24 @@ class Kbroo_Bills_Admin {
 			'saved'    => __( 'Saved.', 'kbroo-bills' ),
 			'deleted'  => __( 'Deleted.', 'kbroo-bills' ),
 			'imported' => __( 'Example data from your spreadsheet has been added. Check the client charge days, as these were a guess.', 'kbroo-bills' ),
+			'domains'  => sprintf(
+				/* translators: 1: number added, 2: number updated */
+				__( 'Import finished: %1$d domains added, %2$d already in the list had their renewal date updated. Now add what you pay and charge for each one.', 'kbroo-bills' ),
+				isset( $_GET['kb_added'] ) ? absint( $_GET['kb_added'] ) : 0,
+				isset( $_GET['kb_updated'] ) ? absint( $_GET['kb_updated'] ) : 0
+			),
+		);
+		$errors = array(
+			'no_file' => __( 'No file was uploaded. Choose the CSV file and try again.', 'kbroo-bills' ),
+			'columns' => __( 'Could not find a domain name column and a renewal or expiry date column in that file.', 'kbroo-bills' ),
+			'rows'    => __( 'No domains with a valid renewal date were found in that file.', 'kbroo-bills' ),
+			'empty'   => __( 'That file is empty.', 'kbroo-bills' ),
 		);
 		$key = isset( $_GET['kb_msg'] ) ? sanitize_key( wp_unslash( $_GET['kb_msg'] ) ) : '';
 		if ( isset( $messages[ $key ] ) ) {
 			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html( $messages[ $key ] ) . '</p></div>';
+		} elseif ( isset( $errors[ $key ] ) ) {
+			echo '<div class="notice notice-error is-dismissible"><p>' . esc_html( $errors[ $key ] ) . '</p></div>';
 		}
 	}
 
@@ -286,6 +301,205 @@ class Kbroo_Bills_Admin {
 		<?php
 	}
 
+	public function page_domains() {
+		$edit_id = isset( $_GET['edit'] ) ? absint( $_GET['edit'] ) : 0;
+		$editing = $edit_id ? Kbroo_Bills_DB::get_domain( $edit_id ) : null;
+		$domain  = $editing ? $editing : array(
+			'name'         => '',
+			'client_id'    => 0,
+			'renewal_date' => current_time( 'Y-m-d' ),
+			'years'        => 1,
+			'cost'         => '',
+			'price'        => '',
+			'active'       => 1,
+			'notes'        => '',
+		);
+		$clients = Kbroo_Bills_DB::get_items( 'client' );
+		$calc    = Kbroo_Bills_DB::calculator();
+		$today   = current_time( 'Y-m-d' );
+		$rows    = Kbroo_Bills_DB::get_domains();
+
+		foreach ( $rows as &$row ) {
+			$row['next'] = $row['active'] ? $calc->next_renewal( $row, $today ) : $row['renewal_date'];
+		}
+		unset( $row );
+		usort(
+			$rows,
+			function ( $a, $b ) {
+				return array( (int) ! $a['active'], $a['next'], $a['name'] ) <=> array( (int) ! $b['active'], $b['next'], $b['name'] );
+			}
+		);
+		?>
+		<div class="wrap">
+			<h1><?php esc_html_e( 'Domains', 'kbroo-bills' ); ?></h1>
+			<?php $this->notice(); ?>
+			<p class="kb-muted"><?php esc_html_e( 'Domain names you renew, what they cost you, and what you charge the client. The client is charged through Stripe on the renewal date, so the fee and payout delay are worked out for you. Leave the client empty for your own domains.', 'kbroo-bills' ); ?></p>
+
+			<div class="kb-two-col">
+				<div>
+					<div class="kb-form-box">
+						<h2><?php echo $editing ? esc_html__( 'Edit domain', 'kbroo-bills' ) : esc_html__( 'Add a domain', 'kbroo-bills' ); ?></h2>
+						<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+							<?php wp_nonce_field( 'kbroo_bills_save_domain' ); ?>
+							<input type="hidden" name="action" value="kbroo_bills_save_domain">
+							<input type="hidden" name="id" value="<?php echo esc_attr( $edit_id ); ?>">
+							<table class="form-table" role="presentation">
+								<tr>
+									<th><label for="kb-dname"><?php esc_html_e( 'Domain', 'kbroo-bills' ); ?></label></th>
+									<td><input id="kb-dname" name="name" type="text" class="regular-text" required placeholder="example.co.uk" value="<?php echo esc_attr( $domain['name'] ); ?>"></td>
+								</tr>
+								<tr>
+									<th><label for="kb-dclient"><?php esc_html_e( 'Client', 'kbroo-bills' ); ?></label></th>
+									<td>
+										<select id="kb-dclient" name="client_id">
+											<option value="0"><?php esc_html_e( '— None (my own domain) —', 'kbroo-bills' ); ?></option>
+											<?php foreach ( $clients as $client ) : ?>
+												<option value="<?php echo esc_attr( $client['id'] ); ?>" <?php selected( (int) $domain['client_id'], (int) $client['id'] ); ?>><?php echo esc_html( $client['name'] ); ?></option>
+											<?php endforeach; ?>
+										</select>
+									</td>
+								</tr>
+								<tr>
+									<th><label for="kb-drenew"><?php esc_html_e( 'Renewal date', 'kbroo-bills' ); ?></label></th>
+									<td>
+										<input id="kb-drenew" name="renewal_date" type="date" required value="<?php echo esc_attr( $domain['renewal_date'] ); ?>">
+										<p class="description"><?php esc_html_e( 'As shown in 20i. Any past or future renewal date works.', 'kbroo-bills' ); ?></p>
+									</td>
+								</tr>
+								<tr>
+									<th><label for="kb-dyears"><?php esc_html_e( 'Renews every', 'kbroo-bills' ); ?></label></th>
+									<td><input id="kb-dyears" name="years" type="number" min="1" max="10" class="small-text" value="<?php echo esc_attr( $domain['years'] ); ?>"> <?php esc_html_e( 'year(s)', 'kbroo-bills' ); ?></td>
+								</tr>
+								<tr>
+									<th><label for="kb-dcost"><?php esc_html_e( 'What I pay', 'kbroo-bills' ); ?></label></th>
+									<td><input id="kb-dcost" name="cost" type="number" step="0.01" min="0" value="<?php echo esc_attr( $domain['cost'] ); ?>"></td>
+								</tr>
+								<tr>
+									<th><label for="kb-dprice"><?php esc_html_e( 'What I charge', 'kbroo-bills' ); ?></label></th>
+									<td>
+										<input id="kb-dprice" name="price" type="number" step="0.01" min="0" value="<?php echo esc_attr( $domain['price'] ); ?>">
+										<p class="description"><?php esc_html_e( 'What the client pays per renewal, before Stripe fees. Ignored if there is no client.', 'kbroo-bills' ); ?></p>
+									</td>
+								</tr>
+								<tr>
+									<th><?php esc_html_e( 'Renewing', 'kbroo-bills' ); ?></th>
+									<td><label><input name="active" type="checkbox" value="1" <?php checked( (int) $domain['active'], 1 ); ?>> <?php esc_html_e( 'Include in totals (untick if you are letting it lapse)', 'kbroo-bills' ); ?></label></td>
+								</tr>
+								<tr>
+									<th><label for="kb-dnotes"><?php esc_html_e( 'Notes', 'kbroo-bills' ); ?></label></th>
+									<td><textarea id="kb-dnotes" name="notes" rows="2" class="large-text"><?php echo esc_textarea( (string) $domain['notes'] ); ?></textarea></td>
+								</tr>
+							</table>
+							<p>
+								<button class="button button-primary"><?php esc_html_e( 'Save', 'kbroo-bills' ); ?></button>
+								<?php if ( $editing ) : ?>
+									<a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=kbroo-bills-domains' ) ); ?>"><?php esc_html_e( 'Cancel', 'kbroo-bills' ); ?></a>
+								<?php endif; ?>
+							</p>
+						</form>
+					</div>
+
+					<div class="kb-form-box kb-import-box">
+						<h2><?php esc_html_e( 'Import from 20i', 'kbroo-bills' ); ?></h2>
+						<p><?php esc_html_e( 'In My20i go to Manage Domains, click "Download as .csv" at the bottom of the list, then upload the file here. New domains are added; ones already listed just get their renewal date updated.', 'kbroo-bills' ); ?></p>
+						<form method="post" enctype="multipart/form-data" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+							<?php wp_nonce_field( 'kbroo_bills_import_domains' ); ?>
+							<input type="hidden" name="action" value="kbroo_bills_import_domains">
+							<p><input type="file" name="csv" accept=".csv,text/csv" required></p>
+							<p><button class="button"><?php esc_html_e( 'Import domains', 'kbroo-bills' ); ?></button></p>
+						</form>
+					</div>
+				</div>
+
+				<div class="kb-list-box">
+					<table class="widefat striped kb-table">
+						<thead>
+							<tr>
+								<th><?php esc_html_e( 'Domain', 'kbroo-bills' ); ?></th>
+								<th><?php esc_html_e( 'Client', 'kbroo-bills' ); ?></th>
+								<th><?php esc_html_e( 'Next renewal', 'kbroo-bills' ); ?></th>
+								<th class="num"><?php esc_html_e( 'I pay', 'kbroo-bills' ); ?></th>
+								<th class="num"><?php esc_html_e( 'I charge', 'kbroo-bills' ); ?></th>
+								<th class="num"><?php esc_html_e( 'Profit per year', 'kbroo-bills' ); ?></th>
+								<th></th>
+							</tr>
+						</thead>
+						<tbody>
+							<?php if ( ! $rows ) : ?>
+								<tr><td colspan="7"><?php esc_html_e( 'No domains yet. Add one, or import the list from 20i.', 'kbroo-bills' ); ?></td></tr>
+							<?php endif; ?>
+							<?php
+							$totals = array( 'cost' => 0, 'price' => 0, 'profit' => 0 );
+							foreach ( $rows as $row ) :
+								$years  = max( 1, (int) $row['years'] );
+								$price  = (int) $row['client_id'] > 0 ? (float) $row['price'] : 0;
+								$net    = $price - $calc->stripe_fee( $price );
+								$profit = ( $net - (float) $row['cost'] ) / $years;
+								$days   = (int) round( ( strtotime( $row['next'] ) - strtotime( $today ) ) / DAY_IN_SECONDS );
+								if ( $row['active'] ) {
+									$totals['cost']   += (float) $row['cost'] / $years;
+									$totals['price']  += $price / $years;
+									$totals['profit'] += $profit;
+								}
+								$no_price = $row['active'] && ( (float) $row['cost'] <= 0 || ( (int) $row['client_id'] > 0 && $price <= 0 ) );
+								?>
+								<tr class="<?php echo $row['active'] ? '' : 'kb-inactive'; ?>">
+									<td>
+										<strong><?php echo esc_html( $row['name'] ); ?></strong>
+										<?php if ( $no_price ) : ?>
+											<br><small class="kb-neg"><?php esc_html_e( 'Price missing', 'kbroo-bills' ); ?></small>
+										<?php endif; ?>
+										<?php if ( $row['notes'] ) : ?>
+											<br><small class="kb-muted"><?php echo esc_html( $row['notes'] ); ?></small>
+										<?php endif; ?>
+									</td>
+									<td><?php echo $row['client_name'] ? esc_html( $row['client_name'] ) : '<span class="kb-muted">' . esc_html__( 'Mine', 'kbroo-bills' ) . '</span>'; ?></td>
+									<td>
+										<?php echo esc_html( date_i18n( 'j M Y', strtotime( $row['next'] ) ) ); ?>
+										<br><small class="<?php echo $row['active'] ? 'kb-muted' : 'kb-neg'; ?>">
+											<?php
+											if ( ! $row['active'] ) {
+												echo $days < 0 ? esc_html__( 'Expired, not renewing', 'kbroo-bills' ) : esc_html__( 'Not renewing', 'kbroo-bills' );
+											} else {
+												/* translators: %d: number of days */
+												echo esc_html( 0 === $days ? __( 'Today', 'kbroo-bills' ) : sprintf( _n( 'In %d day', 'In %d days', $days, 'kbroo-bills' ), $days ) );
+												if ( $years > 1 ) {
+													/* translators: %d: number of years */
+													echo ' · ' . esc_html( sprintf( __( 'every %d years', 'kbroo-bills' ), $years ) );
+												}
+											}
+											?>
+										</small>
+									</td>
+									<td class="num"><?php echo esc_html( Kbroo_Bills_Dashboard::money( $row['cost'] ) ); ?></td>
+									<td class="num"><?php echo (int) $row['client_id'] > 0 ? esc_html( Kbroo_Bills_Dashboard::money( $price ) ) : '<span class="kb-muted">–</span>'; ?></td>
+									<td class="num <?php echo $profit < 0 ? 'kb-neg' : 'kb-pos'; ?>"><?php echo esc_html( Kbroo_Bills_Dashboard::money( $profit, true ) ); ?></td>
+									<td class="kb-actions">
+										<a href="<?php echo esc_url( admin_url( 'admin.php?page=kbroo-bills-domains&edit=' . $row['id'] ) ); ?>"><?php esc_html_e( 'Edit', 'kbroo-bills' ); ?></a>
+										|
+										<a class="kb-delete" onclick="return confirm('<?php echo esc_js( __( 'Delete this?', 'kbroo-bills' ) ); ?>');" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=kbroo_bills_delete_domain&id=' . $row['id'] ), 'kbroo_bills_delete_domain' ) ); ?>"><?php esc_html_e( 'Delete', 'kbroo-bills' ); ?></a>
+									</td>
+								</tr>
+							<?php endforeach; ?>
+						</tbody>
+						<?php if ( $rows ) : ?>
+							<tfoot>
+								<tr>
+									<th colspan="3"><?php esc_html_e( 'Per year for renewing domains (profit is after Stripe fees)', 'kbroo-bills' ); ?></th>
+									<th class="num"><?php echo esc_html( Kbroo_Bills_Dashboard::money( $totals['cost'] ) ); ?></th>
+									<th class="num"><?php echo esc_html( Kbroo_Bills_Dashboard::money( $totals['price'] ) ); ?></th>
+									<th class="num <?php echo $totals['profit'] < 0 ? 'kb-neg' : 'kb-pos'; ?>"><?php echo esc_html( Kbroo_Bills_Dashboard::money( $totals['profit'], true ) ); ?></th>
+									<th></th>
+								</tr>
+							</tfoot>
+						<?php endif; ?>
+					</table>
+				</div>
+			</div>
+		</div>
+		<?php
+	}
+
 	public function page_oneoffs() {
 		$edit_id = isset( $_GET['edit'] ) ? absint( $_GET['edit'] ) : 0;
 		$editing = $edit_id ? Kbroo_Bills_DB::get_oneoff( $edit_id ) : null;
@@ -443,6 +657,32 @@ class Kbroo_Bills_Admin {
 		Kbroo_Bills_DB::delete_item( isset( $_GET['id'] ) ? absint( $_GET['id'] ) : 0 );
 		$kind = isset( $_GET['kind'] ) ? sanitize_key( $_GET['kind'] ) : '';
 		$this->back( 'client' === $kind ? 'kbroo-bills-clients' : 'kbroo-bills-bills', 'deleted' );
+	}
+
+	public function handle_save_domain() {
+		$this->check( 'kbroo_bills_save_domain' );
+		$data = wp_unslash( $_POST );
+		Kbroo_Bills_DB::save_domain( $data, isset( $data['id'] ) ? absint( $data['id'] ) : 0 );
+		$this->back( 'kbroo-bills-domains', 'saved' );
+	}
+
+	public function handle_delete_domain() {
+		$this->check( 'kbroo_bills_delete_domain' );
+		Kbroo_Bills_DB::delete_domain( isset( $_GET['id'] ) ? absint( $_GET['id'] ) : 0 );
+		$this->back( 'kbroo-bills-domains', 'deleted' );
+	}
+
+	public function handle_import_domains() {
+		$this->check( 'kbroo_bills_import_domains' );
+		$file = isset( $_FILES['csv'] ) ? $_FILES['csv'] : null; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		if ( ! $file || UPLOAD_ERR_OK !== $file['error'] || ! is_uploaded_file( $file['tmp_name'] ) || $file['size'] > 2 * MB_IN_BYTES ) {
+			$this->back( 'kbroo-bills-domains', 'no_file' );
+		}
+		$result = Kbroo_Bills_DB::import_domains_csv( file_get_contents( $file['tmp_name'] ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		if ( $result['error'] ) {
+			$this->back( 'kbroo-bills-domains', $result['error'] );
+		}
+		$this->back( 'kbroo-bills-domains', 'domains', array( 'kb_added' => $result['added'], 'kb_updated' => $result['updated'] ) );
 	}
 
 	public function handle_save_oneoff() {

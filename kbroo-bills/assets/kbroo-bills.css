@@ -74,6 +74,7 @@
 }
 .kb-form-box .form-table th { width: 130px; padding: 10px 10px 10px 0; }
 .kb-form-box .form-table td { padding: 8px 0; }
+.kb-import-box { margin-top: 20px; padding-bottom: 4px; }
 
 .kb-login {
 	max-width: 360px;

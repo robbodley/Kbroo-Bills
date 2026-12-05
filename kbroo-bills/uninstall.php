@@ -8,6 +8,7 @@ defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 global $wpdb;
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}kbroo_items" );
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}kbroo_oneoffs" );
+$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}kbroo_domains" );
 delete_option( 'kbroo_bills_settings' );
 delete_option( 'kbroo_bills_db_version' );
 

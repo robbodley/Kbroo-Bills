@@ -7,7 +7,7 @@ defined( 'ABSPATH' ) || exit;
 
 class Kbroo_Bills_DB {
 
-	const DB_VERSION   = '2';
+	const DB_VERSION   = '3';
 	const SETTINGS_KEY = 'kbroo_bills_settings';
 
 	public static function items_table() {
@@ -20,6 +20,11 @@ class Kbroo_Bills_DB {
 		return $wpdb->prefix . 'kbroo_oneoffs';
 	}
 
+	public static function domains_table() {
+		global $wpdb;
+		return $wpdb->prefix . 'kbroo_domains';
+	}
+
 	public static function install() {
 		global $wpdb;
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
@@ -27,6 +32,7 @@ class Kbroo_Bills_DB {
 		$charset = $wpdb->get_charset_collate();
 		$items   = self::items_table();
 		$oneoffs = self::oneoffs_table();
+		$domains = self::domains_table();
 
 		dbDelta(
 			"CREATE TABLE {$items} (
@@ -52,6 +58,22 @@ class Kbroo_Bills_DB {
 				amount decimal(10,2) NOT NULL DEFAULT 0,
 				PRIMARY KEY  (id),
 				KEY entry_date (entry_date)
+			) {$charset};"
+		);
+
+		dbDelta(
+			"CREATE TABLE {$domains} (
+				id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+				name varchar(190) NOT NULL DEFAULT '',
+				client_id bigint(20) unsigned NOT NULL DEFAULT 0,
+				renewal_date date NOT NULL,
+				years tinyint(2) unsigned NOT NULL DEFAULT 1,
+				cost decimal(10,2) NOT NULL DEFAULT 0,
+				price decimal(10,2) NOT NULL DEFAULT 0,
+				active tinyint(1) NOT NULL DEFAULT 1,
+				notes text NULL,
+				PRIMARY KEY  (id),
+				KEY client_id (client_id)
 			) {$charset};"
 		);
 
@@ -163,6 +185,8 @@ class Kbroo_Bills_DB {
 	public static function delete_item( $id ) {
 		global $wpdb;
 		$wpdb->delete( self::items_table(), array( 'id' => (int) $id ), array( '%d' ) );
+		// Domains of a deleted client become unassigned rather than pointing nowhere.
+		$wpdb->update( self::domains_table(), array( 'client_id' => 0 ), array( 'client_id' => (int) $id ), array( '%d' ), array( '%d' ) );
 	}
 
 	/* ---------- One-off entries ---------- */
@@ -209,10 +233,94 @@ class Kbroo_Bills_DB {
 		$wpdb->delete( self::oneoffs_table(), array( 'id' => (int) $id ), array( '%d' ) );
 	}
 
+	/* ---------- Domains ---------- */
+
+	/**
+	 * Domains with their client's name (empty when not assigned).
+	 */
+	public static function get_domains() {
+		global $wpdb;
+		$domains = self::domains_table();
+		$items   = self::items_table();
+		return $wpdb->get_results(
+			"SELECT d.*, COALESCE(i.name, '') AS client_name
+			FROM {$domains} d
+			LEFT JOIN {$items} i ON i.id = d.client_id AND i.kind = 'client'
+			ORDER BY d.name ASC",
+			ARRAY_A
+		);
+	}
+
+	public static function get_domain( $id ) {
+		global $wpdb;
+		$table = self::domains_table();
+		return $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$table} WHERE id = %d", $id ), ARRAY_A );
+	}
+
+	public static function save_domain( array $raw, $id = 0 ) {
+		global $wpdb;
+		$date = isset( $raw['renewal_date'] ) ? sanitize_text_field( $raw['renewal_date'] ) : '';
+		if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+			$date = current_time( 'Y-m-d' );
+		}
+		$data    = array(
+			'name'         => isset( $raw['name'] ) ? strtolower( sanitize_text_field( $raw['name'] ) ) : '',
+			'client_id'    => isset( $raw['client_id'] ) ? absint( $raw['client_id'] ) : 0,
+			'renewal_date' => $date,
+			'years'        => isset( $raw['years'] ) ? min( 10, max( 1, (int) $raw['years'] ) ) : 1,
+			'cost'         => isset( $raw['cost'] ) ? round( abs( (float) $raw['cost'] ), 2 ) : 0,
+			'price'        => isset( $raw['price'] ) ? round( abs( (float) $raw['price'] ), 2 ) : 0,
+			'active'       => empty( $raw['active'] ) ? 0 : 1,
+			'notes'        => isset( $raw['notes'] ) ? sanitize_textarea_field( $raw['notes'] ) : '',
+		);
+		$formats = array( '%s', '%d', '%s', '%d', '%f', '%f', '%d', '%s' );
+
+		if ( $id ) {
+			$wpdb->update( self::domains_table(), $data, array( 'id' => (int) $id ), $formats, array( '%d' ) );
+			return (int) $id;
+		}
+		$wpdb->insert( self::domains_table(), $data, $formats );
+		return (int) $wpdb->insert_id;
+	}
+
+	public static function delete_domain( $id ) {
+		global $wpdb;
+		$wpdb->delete( self::domains_table(), array( 'id' => (int) $id ), array( '%d' ) );
+	}
+
+	/**
+	 * Adds domains from a CSV export. Domains already in the list only get
+	 * their renewal date updated, so prices and clients are kept.
+	 *
+	 * @return array{added: int, updated: int, error: string}
+	 */
+	public static function import_domains_csv( $text ) {
+		$parsed = Kbroo_Bills_Csv::parse_domains( $text );
+		$result = array( 'added' => 0, 'updated' => 0, 'error' => $parsed['error'] );
+
+		$existing = array();
+		foreach ( self::get_domains() as $row ) {
+			$existing[ $row['name'] ] = $row;
+		}
+
+		foreach ( $parsed['domains'] as $domain ) {
+			if ( isset( $existing[ $domain['name'] ] ) ) {
+				$row                 = $existing[ $domain['name'] ];
+				$row['renewal_date'] = $domain['renewal_date'];
+				self::save_domain( $row, (int) $row['id'] );
+				$result['updated']++;
+			} else {
+				self::save_domain( $domain );
+				$result['added']++;
+			}
+		}
+		return $result;
+	}
+
 	/* ---------- Helpers ---------- */
 
 	public static function calculator() {
-		return new Kbroo_Bills_Calculator( self::get_items(), self::get_oneoffs(), self::settings() );
+		return new Kbroo_Bills_Calculator( self::get_items(), self::get_oneoffs(), self::settings(), self::get_domains() );
 	}
 
 	/**

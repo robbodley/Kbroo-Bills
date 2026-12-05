@@ -7,6 +7,9 @@
  * frequency ('monthly'|'yearly'), day_of_month, month, active.
  * One-off entries are arrays with keys: entry_date (Y-m-d), description,
  * amount (positive = money in, negative = money out).
+ * Domains are arrays with keys: name, client_id, client_name, renewal_date
+ * (Y-m-d, any past or future renewal), years, cost (what you pay), price
+ * (what the client is charged), active.
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -22,14 +25,68 @@ class Kbroo_Bills_Calculator {
 	/** @var array */
 	private $settings;
 
-	public function __construct( array $items, array $oneoffs, array $settings ) {
+	/** @var array */
+	private $domains;
+
+	public function __construct( array $items, array $oneoffs, array $settings, array $domains = array() ) {
 		$this->items    = array_values( array_filter( $items, array( $this, 'is_active' ) ) );
 		$this->oneoffs  = $oneoffs;
 		$this->settings = $settings;
+		$this->domains  = array_values( array_filter( $domains, array( $this, 'is_active_domain' ) ) );
 	}
 
 	private function is_active( $item ) {
 		return ! empty( $item['active'] ) && (float) $item['amount'] > 0;
+	}
+
+	private function is_active_domain( $domain ) {
+		return ! empty( $domain['active'] ) && ( (float) $domain['cost'] > 0 || $this->domain_price( $domain ) > 0 );
+	}
+
+	/**
+	 * What the client is charged for a domain; nothing if it has no client.
+	 */
+	private function domain_price( $domain ) {
+		return (int) $domain['client_id'] > 0 ? (float) $domain['price'] : 0.0;
+	}
+
+	/**
+	 * Moves a date on (or back) by whole years, keeping 29 February valid.
+	 */
+	private function add_years( DateTimeImmutable $date, $years ) {
+		$y   = (int) $date->format( 'Y' ) + (int) $years;
+		$m   = (int) $date->format( 'n' );
+		$max = (int) $date->setDate( $y, $m, 1 )->format( 't' );
+		return $date->setDate( $y, $m, min( (int) $date->format( 'j' ), $max ) );
+	}
+
+	/**
+	 * Every renewal of a domain between two dates, oldest first.
+	 *
+	 * @return DateTimeImmutable[]
+	 */
+	public function domain_renewals( array $domain, DateTimeImmutable $from, DateTimeImmutable $to ) {
+		$anchor = new DateTimeImmutable( $domain['renewal_date'] );
+		$step   = max( 1, (int) $domain['years'] );
+		$k      = (int) floor( ( (int) $from->format( 'Y' ) - (int) $anchor->format( 'Y' ) ) / $step ) - 1;
+		$out    = array();
+
+		for ( $date = $this->add_years( $anchor, $k * $step ); $date <= $to; $date = $this->add_years( $anchor, ++$k * $step ) ) {
+			if ( $date >= $from ) {
+				$out[] = $date;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * The first renewal on or after $today.
+	 */
+	public function next_renewal( array $domain, $today ) {
+		$from = new DateTimeImmutable( $today );
+		$step = max( 1, (int) $domain['years'] );
+		$list = $this->domain_renewals( $domain, $from, $this->add_years( $from, $step ) );
+		return $list ? $list[0]->format( 'Y-m-d' ) : $domain['renewal_date'];
 	}
 
 	/**
@@ -54,6 +111,10 @@ class Kbroo_Bills_Calculator {
 			'income_net'    => 0.0,
 			'bills_monthly' => 0.0,
 			'bills_yearly'  => 0.0,
+			'bills_domains' => 0.0,
+			'domain_income' => 0.0,
+			'domain_fees'   => 0.0,
+			'domain_count'  => 0,
 		);
 
 		foreach ( $this->items as $item ) {
@@ -69,14 +130,27 @@ class Kbroo_Bills_Calculator {
 			}
 		}
 
+		// Domains that renew every few years are spread evenly over those years.
+		foreach ( $this->domains as $domain ) {
+			$years               = max( 1, (int) $domain['years'] );
+			$price               = $this->domain_price( $domain );
+			$s['bills_domains'] += (float) $domain['cost'] / $years;
+			$s['domain_income'] += $price / $years;
+			$s['domain_fees']   += $this->stripe_fee( $price ) / $years;
+			$s['domain_count']++;
+		}
+		$s['income_gross'] += $s['domain_income'];
+		$s['fees']         += $s['domain_fees'];
+		$s['domain_profit'] = $s['domain_income'] - $s['domain_fees'] - $s['bills_domains'];
+
 		$s['income_net']       = $s['income_gross'] - $s['fees'];
-		$s['bills_total']      = $s['bills_monthly'] + $s['bills_yearly'];
+		$s['bills_total']      = $s['bills_monthly'] + $s['bills_yearly'] + $s['bills_domains'];
 		$s['profit']           = $s['income_net'] - $s['bills_total'];
 		$s['profit_month']     = $s['profit'] / 12;
 		$s['income_net_month'] = $s['income_net'] / 12;
 		$s['bills_month']      = $s['bills_total'] / 12;
-		// Putting this aside every month means yearly bills are always covered.
-		$s['set_aside_month'] = $s['bills_yearly'] / 12;
+		// Putting this aside every month means yearly bills and domains are always covered.
+		$s['set_aside_month'] = ( $s['bills_yearly'] + $s['bills_domains'] ) / 12;
 
 		return array_map(
 			function ( $v ) {
@@ -151,6 +225,37 @@ class Kbroo_Bills_Calculator {
 			$cursor = $cursor->modify( '+1 month' );
 		}
 
+		// Charges from just before the window can be paid out inside it.
+		$charges_from = $start->modify( '-' . $delay . ' days' );
+		foreach ( $this->domains as $domain ) {
+			$cost  = (float) $domain['cost'];
+			$price = $this->domain_price( $domain );
+			foreach ( $this->domain_renewals( $domain, $charges_from, $end ) as $date ) {
+				$d = $date->format( 'Y-m-d' );
+				if ( $cost > 0 && $d >= $from ) {
+					$events[] = array(
+						'date'   => $d,
+						'type'   => 'domain',
+						'label'  => sprintf( 'Domain renewal: %s', $domain['name'] ),
+						'amount' => -$cost,
+					);
+				}
+				$payout = $date->modify( '+' . $delay . ' days' )->format( 'Y-m-d' );
+				if ( $price > 0 && $payout >= $from && $payout <= $to ) {
+					$fee      = $this->stripe_fee( $price );
+					$events[] = array(
+						'date'    => $payout,
+						'type'    => 'income',
+						'label'   => sprintf( '%s domain (%s)', $domain['name'], $domain['client_name'] ),
+						'charged' => $d,
+						'gross'   => $price,
+						'fee'     => $fee,
+						'amount'  => round( $price - $fee, 2 ),
+					);
+				}
+			}
+		}
+
 		foreach ( $this->oneoffs as $entry ) {
 			$d = $entry['entry_date'];
 			if ( $d >= $from && $d <= $to ) {
@@ -222,7 +327,7 @@ class Kbroo_Bills_Calculator {
 				if ( 'income' === $event['type'] ) {
 					$m['income'] += $event['amount'];
 					$m['fees']   += $event['fee'];
-				} elseif ( 'bill' === $event['type'] ) {
+				} elseif ( 'bill' === $event['type'] || 'domain' === $event['type'] ) {
 					$m['bills'] += -$event['amount'];
 				} else {
 					$m['oneoffs'] += $event['amount'];

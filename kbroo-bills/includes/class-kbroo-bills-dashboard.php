@@ -50,12 +50,22 @@ class Kbroo_Bills_Dashboard {
 					<strong><?php echo esc_html( self::money( $sum['bills_total'] ) ); ?></strong>
 					<small>
 						<?php
-						printf(
-							/* translators: 1: monthly bills total, 2: yearly bills total */
-							esc_html__( '%1$s monthly bills, %2$s yearly bills', 'kbroo-bills' ),
-							esc_html( self::money( $sum['bills_monthly'] ) ),
-							esc_html( self::money( $sum['bills_yearly'] ) )
-						);
+						if ( $sum['bills_domains'] > 0 ) {
+							printf(
+								/* translators: 1: monthly bills total, 2: yearly bills total, 3: domain renewals total */
+								esc_html__( '%1$s monthly, %2$s yearly, %3$s domains', 'kbroo-bills' ),
+								esc_html( self::money( $sum['bills_monthly'] ) ),
+								esc_html( self::money( $sum['bills_yearly'] ) ),
+								esc_html( self::money( $sum['bills_domains'] ) )
+							);
+						} else {
+							printf(
+								/* translators: 1: monthly bills total, 2: yearly bills total */
+								esc_html__( '%1$s monthly bills, %2$s yearly bills', 'kbroo-bills' ),
+								esc_html( self::money( $sum['bills_monthly'] ) ),
+								esc_html( self::money( $sum['bills_yearly'] ) )
+							);
+						}
 						?>
 					</small>
 				</div>
@@ -100,14 +110,28 @@ class Kbroo_Bills_Dashboard {
 						);
 						?>
 					</li>
-					<?php if ( $sum['bills_yearly'] > 0 ) : ?>
+					<?php if ( $sum['bills_yearly'] + $sum['bills_domains'] > 0 ) : ?>
 						<li>
 							<?php
 							printf(
-								/* translators: 1: monthly set aside amount, 2: yearly bills total */
-								esc_html__( 'Keep %1$s a month aside for yearly bills (%2$s a year), so they never catch you short.', 'kbroo-bills' ),
+								/* translators: 1: monthly set aside amount, 2: yearly bills and domains total */
+								esc_html__( 'Keep %1$s a month aside for yearly bills and domain renewals (%2$s a year), so they never catch you short.', 'kbroo-bills' ),
 								'<strong>' . esc_html( self::money( $sum['set_aside_month'] ) ) . '</strong>',
-								esc_html( self::money( $sum['bills_yearly'] ) )
+								esc_html( self::money( $sum['bills_yearly'] + $sum['bills_domains'] ) )
+							);
+							?>
+						</li>
+					<?php endif; ?>
+					<?php if ( $sum['domain_count'] > 0 ) : ?>
+						<li>
+							<?php
+							printf(
+								/* translators: 1: number of domains, 2: yearly cost, 3: yearly charged to clients, 4: profit after stripe fees */
+								esc_html( _n( '%1$d domain costs you %2$s a year and clients pay %3$s for it, leaving %4$s after Stripe fees.', '%1$d domains cost you %2$s a year and clients pay %3$s for them, leaving %4$s after Stripe fees.', (int) $sum['domain_count'], 'kbroo-bills' ) ),
+								(int) $sum['domain_count'],
+								esc_html( self::money( $sum['bills_domains'] ) ),
+								esc_html( self::money( $sum['domain_income'] ) ),
+								'<strong class="' . esc_attr( self::tone( $sum['domain_profit'] ) ) . '">' . esc_html( self::money( $sum['domain_profit'] ) ) . '</strong>'
 							);
 							?>
 						</li>
