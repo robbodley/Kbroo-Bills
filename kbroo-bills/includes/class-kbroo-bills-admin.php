@@ -13,7 +13,7 @@ class Kbroo_Bills_Admin {
 		add_action( 'admin_menu', array( $this, 'menu' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'assets' ) );
 
-		foreach ( array( 'save_item', 'delete_item', 'save_domain', 'delete_domain', 'import_domains', 'save_prices', 'save_oneoff', 'delete_oneoff', 'save_settings', 'import_example' ) as $action ) {
+		foreach ( array( 'save_item', 'delete_item', 'save_domain', 'delete_domain', 'import_domains', 'save_prices', 'use_price_list_for_all', 'save_oneoff', 'delete_oneoff', 'save_settings', 'import_example' ) as $action ) {
 			add_action( 'admin_post_kbroo_bills_' . $action, array( $this, 'handle_' . $action ) );
 		}
 	}
@@ -53,6 +53,11 @@ class Kbroo_Bills_Admin {
 			'saved'    => __( 'Saved.', 'kbroo-bills' ),
 			'deleted'  => __( 'Deleted.', 'kbroo-bills' ),
 			'imported' => __( 'Example data from your spreadsheet has been added. Check the client charge days, as these were a guess.', 'kbroo-bills' ),
+			'switched' => sprintf(
+				/* translators: %d: number of domains */
+				_n( '%d domain now uses the price list.', '%d domains now use the price list.', isset( $_GET['kb_count'] ) ? absint( $_GET['kb_count'] ) : 0, 'kbroo-bills' ),
+				isset( $_GET['kb_count'] ) ? absint( $_GET['kb_count'] ) : 0
+			),
 			'domains'  => sprintf(
 				/* translators: 1: number added, 2: number updated */
 				__( 'Import finished: %1$d domains added, %2$d already in the list had their renewal date updated. Now add what you pay and charge for each one.', 'kbroo-bills' ),
@@ -323,9 +328,12 @@ class Kbroo_Bills_Admin {
 		$markup  = (float) Kbroo_Bills_DB::settings()['domain_markup'];
 
 		// One row per extension in the list or in use, plus two blank rows to add more.
-		$in_use = array();
+		$in_use    = array();
+		$own_price = 0;
 		foreach ( $rows as $row ) {
-			if ( $row['use_price_list'] ) {
+			if ( ! $row['use_price_list'] ) {
+				$own_price++;
+			} else {
 				$in_use[ $row['extension'] ] = ( isset( $in_use[ $row['extension'] ] ) ? $in_use[ $row['extension'] ] : 0 ) + 1;
 			}
 		}
@@ -485,6 +493,22 @@ class Kbroo_Bills_Admin {
 							<p class="description"><?php esc_html_e( 'Profit each is per renewal, after the Stripe fee, for a domain charged to a client.', 'kbroo-bills' ); ?></p>
 							<p><button class="button button-primary"><?php esc_html_e( 'Save price list', 'kbroo-bills' ); ?></button></p>
 						</form>
+						<?php if ( $own_price ) : ?>
+							<form class="kb-switch-all" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="return confirm('<?php echo esc_js( __( 'Replace the own prices of these domains with the price list?', 'kbroo-bills' ) ); ?>');">
+								<?php wp_nonce_field( 'kbroo_bills_use_price_list_for_all' ); ?>
+								<input type="hidden" name="action" value="kbroo_bills_use_price_list_for_all">
+								<p>
+									<?php
+									printf(
+										/* translators: %d: number of domains */
+										esc_html( _n( '%d domain has its own price and ignores this list.', '%d domains have their own prices and ignore this list.', $own_price, 'kbroo-bills' ) ),
+										(int) $own_price
+									);
+									?>
+									<button class="button"><?php esc_html_e( 'Use the price list for all domains', 'kbroo-bills' ); ?></button>
+								</p>
+							</form>
+						<?php endif; ?>
 					</div>
 
 					<table class="widefat striped kb-table">
@@ -761,6 +785,11 @@ class Kbroo_Bills_Admin {
 		$this->check( 'kbroo_bills_save_prices' );
 		Kbroo_Bills_DB::save_price_list( wp_unslash( $_POST ) );
 		$this->back( 'kbroo-bills-domains', 'saved' );
+	}
+
+	public function handle_use_price_list_for_all() {
+		$this->check( 'kbroo_bills_use_price_list_for_all' );
+		$this->back( 'kbroo-bills-domains', 'switched', array( 'kb_count' => Kbroo_Bills_DB::use_price_list_for_all() ) );
 	}
 
 	public function handle_import_domains() {

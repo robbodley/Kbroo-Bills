@@ -330,6 +330,17 @@ class Kbroo_Bills_DB {
 		return (int) $wpdb->insert_id;
 	}
 
+	/**
+	 * Puts every domain back on the price list.
+	 *
+	 * @return int How many domains were switched.
+	 */
+	public static function use_price_list_for_all() {
+		global $wpdb;
+		$table = self::domains_table();
+		return (int) $wpdb->query( "UPDATE {$table} SET use_price_list = 1 WHERE use_price_list = 0" );
+	}
+
 	public static function delete_domain( $id ) {
 		global $wpdb;
 		$wpdb->delete( self::domains_table(), array( 'id' => (int) $id ), array( '%d' ) );

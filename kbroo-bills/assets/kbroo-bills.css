@@ -63,7 +63,7 @@
 
 .kb-two-col {
 	display: grid;
-	grid-template-columns: minmax(300px, 420px) 1fr;
+	grid-template-columns: minmax(280px, 380px) 1fr;
 	gap: 20px;
 	align-items: start;
 }
@@ -72,12 +72,25 @@
 	border: 1px solid var(--kb-border);
 	padding: 0 16px;
 }
-.kb-form-box .form-table th { width: 130px; padding: 10px 10px 10px 0; }
+/* Grid columns may shrink below their content, so nothing pushes past the page. */
+.kb-two-col > * { min-width: 0; }
+.kb-list-box { overflow-x: auto; }
+
+/* Keep form fields inside their box, whatever width WordPress gives them. */
+.kb-form-box .form-table { table-layout: fixed; width: 100%; }
+.kb-form-box .form-table th { width: 110px; padding: 10px 10px 10px 0; }
 .kb-form-box .form-table td { padding: 8px 0; }
+.kb-form-box input:not([type="checkbox"]):not([type="radio"]),
+.kb-form-box select,
+.kb-form-box textarea { max-width: 100%; box-sizing: border-box; }
+.kb-form-box .regular-text,
+.kb-form-box .large-text { width: 100%; }
 .kb-import-box { margin-top: 20px; padding-bottom: 4px; }
 .kb-price-box { margin-bottom: 20px; padding-bottom: 4px; }
 .kb-price-table input.kb-money { width: 90px; text-align: right; }
+.kb-price-table input[name="ext[]"] { width: 100px; }
 .kb-price-table td { vertical-align: middle; }
+.kb-switch-all { border-top: 1px solid var(--kb-border); margin-top: 8px; }
 
 .kb-login {
 	max-width: 360px;
