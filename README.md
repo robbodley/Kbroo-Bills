@@ -40,7 +40,14 @@ available" with an **update now** link.
 
 1. Bump the version in both places in `kbroo-bills/kbroo-bills.php` (the `Version:`
    header and `KBROO_BILLS_VERSION`), commit and push.
-2. Tag the commit with the same version and push the tag:
+2. Publish a release on GitHub:
+   1. Go to **Releases → Draft a new release**.
+   2. Under **Choose a tag**, type the version with a `v` in front (for example
+      `v1.3.1`) and pick **Create new tag on publish**.
+   3. Set **Target** to the branch with the new version.
+   4. Click **Publish release**.
+
+   Alternatively, tag the commit from the command line instead of using the website:
 
 ```bash
 git tag v1.3.1
@@ -50,8 +57,12 @@ git tag v1.3.1
 git push origin v1.3.1
 ```
 
-The **Release** workflow (`.github/workflows/release.yml`) then checks the tag matches
-the plugin version, runs the tests, builds `kbroo-bills.zip` and publishes the release.
+Either way, the **Release** workflow (`.github/workflows/release.yml`) then:
+- checks that the tag matches the plugin version
+- runs the tests
+- builds `kbroo-bills.zip` and attaches it to the release, usually within a minute or two
+
+Sites see the update once the zip is attached.
 
 ## Using it
 
