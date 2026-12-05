@@ -13,6 +13,7 @@ delete_option( 'kbroo_bills_settings' );
 delete_option( 'kbroo_bills_db_version' );
 delete_option( 'kbroo_bills_domain_prices' );
 delete_site_transient( 'kbroo_bills_latest_release' );
+delete_site_transient( 'kbroo_bills_update_notice' );
 
 remove_role( 'kbroo_bills_viewer' );
 $kbroo_admin = get_role( 'administrator' );
