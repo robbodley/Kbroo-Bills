@@ -7,6 +7,7 @@
 define( 'ABSPATH', __DIR__ );
 require __DIR__ . '/../kbroo-bills/includes/class-kbroo-bills-calculator.php';
 require __DIR__ . '/../kbroo-bills/includes/class-kbroo-bills-csv.php';
+require __DIR__ . '/../kbroo-bills/includes/class-kbroo-bills-prices.php';
 
 $failures = 0;
 function check( $label, $expected, $actual ) {
@@ -187,6 +188,34 @@ check( 'csv ISO dates', 1, (int) ( '2027-03-05' === $parsed['domains'][3]['renew
 $semi = Kbroo_Bills_Csv::parse_domains( "Domain;Expiry date\nfoo.uk;1-2-2027\n" );
 check( 'csv semicolons and single-digit dates', 1, (int) ( '2027-02-01' === $semi['domains'][0]['renewal_date'] ) );
 check( 'csv without usable columns', 1, (int) ( 'columns' === Kbroo_Bills_Csv::parse_domains( "a,b\n1,2\n" )['error'] ) );
+
+// Domain price list.
+$list = Kbroo_Bills_Prices::from_rows(
+	array( '.CO.UK', 'com', 'me', '', 'uk', 'bad ext' ),
+	array( '9.99', '15.99', '18.99', '5', '', '1' ),
+	array( '', '20', '', '', '', '' )
+);
+check( 'price list keeps rows with an extension and cost', 3, count( $list ) );
+check( 'extension cleaned', 1, (int) isset( $list['co.uk'] ) );
+check( 'blank price means markup', 12.49, Kbroo_Bills_Prices::sell_price( $list['co.uk'], 25 ) );
+check( 'own price wins over markup', 20, Kbroo_Bills_Prices::sell_price( $list['com'], 25 ) );
+check( '.co.uk is not .uk', 1, (int) ( 'co.uk' === Kbroo_Bills_Prices::extension( 'kbroo.co.uk', array( 'uk' => array() ) ) ) );
+check( 'plain .uk', 1, (int) ( 'uk' === Kbroo_Bills_Prices::extension( 'kbroo.uk' ) ) );
+check( 'new extension from the list', 1, (int) ( 'photography' === Kbroo_Bills_Prices::extension( 'cheri.photography', array() ) ) );
+$applied = Kbroo_Bills_Prices::apply(
+	array(
+		array( 'name' => 'a.co.uk', 'use_price_list' => 1, 'cost' => 1, 'price' => 1 ),
+		array( 'name' => 'b.com', 'use_price_list' => 0, 'cost' => 7, 'price' => 9 ),
+		array( 'name' => 'c.uk', 'use_price_list' => 1, 'cost' => 3, 'price' => 4 ),
+	),
+	$list,
+	25
+);
+check( 'list domain gets list cost', 9.99, $applied[0]['cost'] );
+check( 'list domain gets marked-up price', 12.49, $applied[0]['price'] );
+check( 'own-price domain unchanged', 9, $applied[1]['price'] );
+check( 'missing extension priced at nothing', 0, $applied[2]['cost'] );
+check( 'missing extension flagged', 1, (int) ( 'list_missing' === $applied[2]['priced_from'] ) );
 
 echo $failures ? "\n{$failures} failure(s)\n" : "\nAll checks passed\n";
 exit( $failures ? 1 : 0 );

@@ -11,6 +11,7 @@ $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}kbroo_oneoffs" );
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}kbroo_domains" );
 delete_option( 'kbroo_bills_settings' );
 delete_option( 'kbroo_bills_db_version' );
+delete_option( 'kbroo_bills_domain_prices' );
 delete_site_transient( 'kbroo_bills_latest_release' );
 
 remove_role( 'kbroo_bills_viewer' );

@@ -13,7 +13,7 @@ class Kbroo_Bills_Admin {
 		add_action( 'admin_menu', array( $this, 'menu' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'assets' ) );
 
-		foreach ( array( 'save_item', 'delete_item', 'save_domain', 'delete_domain', 'import_domains', 'save_oneoff', 'delete_oneoff', 'save_settings', 'import_example' ) as $action ) {
+		foreach ( array( 'save_item', 'delete_item', 'save_domain', 'delete_domain', 'import_domains', 'save_prices', 'save_oneoff', 'delete_oneoff', 'save_settings', 'import_example' ) as $action ) {
 			add_action( 'admin_post_kbroo_bills_' . $action, array( $this, 'handle_' . $action ) );
 		}
 	}
@@ -313,11 +313,25 @@ class Kbroo_Bills_Admin {
 			'price'        => '',
 			'active'       => 1,
 			'notes'        => '',
+			'use_price_list' => 1,
 		);
 		$clients = Kbroo_Bills_DB::get_items( 'client' );
 		$calc    = Kbroo_Bills_DB::calculator();
 		$today   = current_time( 'Y-m-d' );
 		$rows    = Kbroo_Bills_DB::get_domains();
+		$list    = Kbroo_Bills_DB::price_list();
+		$markup  = (float) Kbroo_Bills_DB::settings()['domain_markup'];
+
+		// One row per extension in the list or in use, plus two blank rows to add more.
+		$in_use = array();
+		foreach ( $rows as $row ) {
+			if ( $row['use_price_list'] ) {
+				$in_use[ $row['extension'] ] = ( isset( $in_use[ $row['extension'] ] ) ? $in_use[ $row['extension'] ] : 0 ) + 1;
+			}
+		}
+		$price_rows = array_unique( array_merge( array_keys( $list ), array_keys( $in_use ) ) );
+		sort( $price_rows );
+		$price_rows = array_merge( $price_rows, array( '', '' ) );
 
 		foreach ( $rows as &$row ) {
 			$row['next'] = $row['active'] ? $calc->next_renewal( $row, $today ) : $row['renewal_date'];
@@ -371,6 +385,14 @@ class Kbroo_Bills_Admin {
 									<td><input id="kb-dyears" name="years" type="number" min="1" max="10" class="small-text" value="<?php echo esc_attr( $domain['years'] ); ?>"> <?php esc_html_e( 'year(s)', 'kbroo-bills' ); ?></td>
 								</tr>
 								<tr>
+									<th><?php esc_html_e( 'Pricing', 'kbroo-bills' ); ?></th>
+									<td>
+										<input type="hidden" name="use_price_list" value="0">
+										<label><input name="use_price_list" type="checkbox" value="1" <?php checked( (int) $domain['use_price_list'], 1 ); ?>> <?php esc_html_e( 'Use the price list for its extension', 'kbroo-bills' ); ?></label>
+										<p class="description"><?php esc_html_e( 'Untick to give this domain its own prices below.', 'kbroo-bills' ); ?></p>
+									</td>
+								</tr>
+								<tr>
 									<th><label for="kb-dcost"><?php esc_html_e( 'What I pay', 'kbroo-bills' ); ?></label></th>
 									<td><input id="kb-dcost" name="cost" type="number" step="0.01" min="0" value="<?php echo esc_attr( $domain['cost'] ); ?>"></td>
 								</tr>
@@ -378,7 +400,7 @@ class Kbroo_Bills_Admin {
 									<th><label for="kb-dprice"><?php esc_html_e( 'What I charge', 'kbroo-bills' ); ?></label></th>
 									<td>
 										<input id="kb-dprice" name="price" type="number" step="0.01" min="0" value="<?php echo esc_attr( $domain['price'] ); ?>">
-										<p class="description"><?php esc_html_e( 'What the client pays per renewal, before Stripe fees. Ignored if there is no client.', 'kbroo-bills' ); ?></p>
+										<p class="description"><?php esc_html_e( 'Only used when the price list is not. What the client pays per renewal, before Stripe fees; ignored if there is no client.', 'kbroo-bills' ); ?></p>
 									</td>
 								</tr>
 								<tr>
@@ -412,6 +434,59 @@ class Kbroo_Bills_Admin {
 				</div>
 
 				<div class="kb-list-box">
+					<div class="kb-form-box kb-price-box">
+						<h2><?php esc_html_e( 'Price list', 'kbroo-bills' ); ?></h2>
+						<p class="kb-muted"><?php esc_html_e( 'What each extension costs you at 20i and what you charge. Leave "I charge" empty to use the markup. Every domain using the price list updates as soon as you save. Clear a row\'s cost to remove it.', 'kbroo-bills' ); ?></p>
+						<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+							<?php wp_nonce_field( 'kbroo_bills_save_prices' ); ?>
+							<input type="hidden" name="action" value="kbroo_bills_save_prices">
+							<p>
+								<label for="kb-markup"><strong><?php esc_html_e( 'Markup', 'kbroo-bills' ); ?></strong></label>
+								<input id="kb-markup" name="markup" type="number" step="0.1" min="0" class="small-text" value="<?php echo esc_attr( $markup ); ?>"> %
+							</p>
+							<table class="widefat kb-table kb-price-table">
+								<thead>
+									<tr>
+										<th><?php esc_html_e( 'Extension', 'kbroo-bills' ); ?></th>
+										<th class="num"><?php esc_html_e( '20i price', 'kbroo-bills' ); ?></th>
+										<th class="num"><?php esc_html_e( 'I charge', 'kbroo-bills' ); ?></th>
+										<th class="num"><?php esc_html_e( 'Profit each', 'kbroo-bills' ); ?></th>
+										<th class="num"><?php esc_html_e( 'Domains', 'kbroo-bills' ); ?></th>
+									</tr>
+								</thead>
+								<tbody>
+									<?php
+									foreach ( $price_rows as $ext ) :
+										$entry = isset( $list[ $ext ] ) ? $list[ $ext ] : null;
+										$sell  = $entry ? Kbroo_Bills_Prices::sell_price( $entry, $markup ) : null;
+										?>
+										<tr>
+											<td>
+												<?php if ( '' === $ext ) : ?>
+													<input name="ext[]" type="text" class="small-text" placeholder="<?php esc_attr_e( 'e.g. uk', 'kbroo-bills' ); ?>">
+												<?php else : ?>
+													<input name="ext[]" type="hidden" value="<?php echo esc_attr( $ext ); ?>"><strong>.<?php echo esc_html( $ext ); ?></strong>
+												<?php endif; ?>
+											</td>
+											<td class="num"><input name="cost[]" type="number" step="0.01" min="0" class="kb-money" value="<?php echo $entry ? esc_attr( number_format( (float) $entry['cost'], 2, '.', '' ) ) : ''; ?>"></td>
+											<td class="num"><input name="price[]" type="number" step="0.01" min="0" class="kb-money" value="<?php echo $entry && null !== $entry['price'] ? esc_attr( number_format( (float) $entry['price'], 2, '.', '' ) ) : ''; ?>" placeholder="<?php echo null !== $sell ? esc_attr( number_format( $sell, 2, '.', '' ) ) : ''; ?>"></td>
+											<td class="num">
+												<?php if ( $entry ) : ?>
+													<?php echo esc_html( Kbroo_Bills_Dashboard::money( $sell - $calc->stripe_fee( $sell ) - (float) $entry['cost'], true ) ); ?>
+												<?php elseif ( '' !== $ext ) : ?>
+													<span class="kb-neg"><?php esc_html_e( 'Needs a price', 'kbroo-bills' ); ?></span>
+												<?php endif; ?>
+											</td>
+											<td class="num"><?php echo '' !== $ext ? (int) ( isset( $in_use[ $ext ] ) ? $in_use[ $ext ] : 0 ) : ''; ?></td>
+										</tr>
+									<?php endforeach; ?>
+								</tbody>
+							</table>
+							<p class="description"><?php esc_html_e( 'Profit each is per renewal, after the Stripe fee, for a domain charged to a client.', 'kbroo-bills' ); ?></p>
+							<p><button class="button button-primary"><?php esc_html_e( 'Save price list', 'kbroo-bills' ); ?></button></p>
+						</form>
+					</div>
+
 					<table class="widefat striped kb-table">
 						<thead>
 							<tr>
@@ -442,12 +517,22 @@ class Kbroo_Bills_Admin {
 									$totals['profit'] += $profit;
 								}
 								$no_price = $row['active'] && ( (float) $row['cost'] <= 0 || ( (int) $row['client_id'] > 0 && $price <= 0 ) );
+								if ( 'list_missing' === $row['priced_from'] ) {
+									/* translators: %s: domain extension such as uk */
+									$price_note = sprintf( __( 'No .%s price in the price list', 'kbroo-bills' ), $row['extension'] );
+								} elseif ( $no_price ) {
+									$price_note = __( 'Price missing', 'kbroo-bills' );
+								} else {
+									$price_note = '';
+								}
 								?>
 								<tr class="<?php echo $row['active'] ? '' : 'kb-inactive'; ?>">
 									<td>
 										<strong><?php echo esc_html( $row['name'] ); ?></strong>
-										<?php if ( $no_price ) : ?>
-											<br><small class="kb-neg"><?php esc_html_e( 'Price missing', 'kbroo-bills' ); ?></small>
+										<?php if ( $row['active'] && $price_note ) : ?>
+											<br><small class="kb-neg"><?php echo esc_html( $price_note ); ?></small>
+										<?php elseif ( 'own' === $row['priced_from'] ) : ?>
+											<br><small class="kb-muted"><?php esc_html_e( 'Own price', 'kbroo-bills' ); ?></small>
 										<?php endif; ?>
 										<?php if ( $row['notes'] ) : ?>
 											<br><small class="kb-muted"><?php echo esc_html( $row['notes'] ); ?></small>
@@ -670,6 +755,12 @@ class Kbroo_Bills_Admin {
 		$this->check( 'kbroo_bills_delete_domain' );
 		Kbroo_Bills_DB::delete_domain( isset( $_GET['id'] ) ? absint( $_GET['id'] ) : 0 );
 		$this->back( 'kbroo-bills-domains', 'deleted' );
+	}
+
+	public function handle_save_prices() {
+		$this->check( 'kbroo_bills_save_prices' );
+		Kbroo_Bills_DB::save_price_list( wp_unslash( $_POST ) );
+		$this->back( 'kbroo-bills-domains', 'saved' );
 	}
 
 	public function handle_import_domains() {

@@ -91,6 +91,17 @@ pay for it, and optionally a client and what you charge them.
 - **Yearly totals:** domains that renew every few years are spread evenly over those
   years.
 
+**Price list:** the Domains screen has a price list with one row per extension
+(`.co.uk`, `.com`, `.uk`…): what 20i charges you, and what you charge.
+- Leave "I charge" empty to use the markup (25% by default).
+- New and imported domains use the price list for their extension, so changing a
+  price updates every domain with that extension, its client charges and the
+  forecast.
+- To give one domain its own prices, edit it and untick **Use the price list**.
+- Any extension your domains use that has no price yet is listed with "Needs a price".
+- The list starts with 20i's public prices for `.co.uk`, `.com` and `.me` (December
+  2026). Replace them with your reseller prices from My20i.
+
 **Import from 20i:** in My20i go to **Manage Domains**, click **Download as .csv** at the
 bottom of the list, and upload the file on the Domains screen.
 - New domains are added with no prices, ready for you to fill in.

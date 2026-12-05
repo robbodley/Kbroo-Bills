@@ -7,7 +7,8 @@ defined( 'ABSPATH' ) || exit;
 
 class Kbroo_Bills_DB {
 
-	const DB_VERSION   = '3';
+	const DB_VERSION   = '4';
+	const PRICES_KEY   = 'kbroo_bills_domain_prices';
 	const SETTINGS_KEY = 'kbroo_bills_settings';
 
 	public static function items_table() {
@@ -71,6 +72,7 @@ class Kbroo_Bills_DB {
 				cost decimal(10,2) NOT NULL DEFAULT 0,
 				price decimal(10,2) NOT NULL DEFAULT 0,
 				active tinyint(1) NOT NULL DEFAULT 1,
+				use_price_list tinyint(1) NOT NULL DEFAULT 1,
 				notes text NULL,
 				PRIMARY KEY  (id),
 				KEY client_id (client_id)
@@ -78,6 +80,15 @@ class Kbroo_Bills_DB {
 		);
 
 		add_option( self::SETTINGS_KEY, self::default_settings() );
+		// 20i's public prices (December 2026) as a starting point; edit them on the Domains screen.
+		add_option(
+			self::PRICES_KEY,
+			array(
+				'co.uk' => array( 'cost' => 9.99, 'price' => null ),
+				'com'   => array( 'cost' => 15.99, 'price' => null ),
+				'me'    => array( 'cost' => 18.99, 'price' => null ),
+			)
+		);
 		self::add_roles();
 		update_option( 'kbroo_bills_db_version', self::DB_VERSION );
 	}
@@ -102,8 +113,16 @@ class Kbroo_Bills_DB {
 	}
 
 	public static function maybe_upgrade() {
-		if ( get_option( 'kbroo_bills_db_version' ) !== self::DB_VERSION ) {
-			self::install();
+		$from = get_option( 'kbroo_bills_db_version' );
+		if ( self::DB_VERSION === $from ) {
+			return;
+		}
+		self::install();
+		if ( '3' === $from ) {
+			// Domains priced by hand before the price list existed keep their prices.
+			global $wpdb;
+			$table = self::domains_table();
+			$wpdb->query( "UPDATE {$table} SET use_price_list = 0 WHERE cost > 0 OR price > 0" );
 		}
 	}
 
@@ -116,6 +135,7 @@ class Kbroo_Bills_DB {
 			'stripe_fixed'    => 0.20,
 			'payout_delay'    => 3,
 			'currency'        => '£',
+			'domain_markup'   => 25,
 		);
 	}
 
@@ -137,6 +157,26 @@ class Kbroo_Bills_DB {
 		$s['payout_delay']    = isset( $raw['payout_delay'] ) ? min( 60, max( 0, (int) $raw['payout_delay'] ) ) : 0;
 		$s['currency']        = isset( $raw['currency'] ) ? sanitize_text_field( $raw['currency'] ) : '£';
 
+		update_option( self::SETTINGS_KEY, $s );
+	}
+
+	/* ---------- Domain price list ---------- */
+
+	public static function price_list() {
+		$list = get_option( self::PRICES_KEY, array() );
+		return is_array( $list ) ? $list : array();
+	}
+
+	public static function save_price_list( array $raw ) {
+		$list = Kbroo_Bills_Prices::from_rows(
+			isset( $raw['ext'] ) ? array_map( 'sanitize_text_field', (array) $raw['ext'] ) : array(),
+			isset( $raw['cost'] ) ? array_map( 'sanitize_text_field', (array) $raw['cost'] ) : array(),
+			isset( $raw['price'] ) ? array_map( 'sanitize_text_field', (array) $raw['price'] ) : array()
+		);
+		update_option( self::PRICES_KEY, $list );
+
+		$s                  = self::settings();
+		$s['domain_markup'] = isset( $raw['markup'] ) ? min( 1000, max( 0, round( (float) $raw['markup'], 2 ) ) ) : $s['domain_markup'];
 		update_option( self::SETTINGS_KEY, $s );
 	}
 
@@ -236,19 +276,24 @@ class Kbroo_Bills_DB {
 	/* ---------- Domains ---------- */
 
 	/**
-	 * Domains with their client's name (empty when not assigned).
+	 * Domains with their client's name (empty when not assigned). Unless
+	 * $raw is true, domains that follow the price list get its cost and price.
 	 */
-	public static function get_domains() {
+	public static function get_domains( $raw = false ) {
 		global $wpdb;
 		$domains = self::domains_table();
 		$items   = self::items_table();
-		return $wpdb->get_results(
+		$rows    = $wpdb->get_results(
 			"SELECT d.*, COALESCE(i.name, '') AS client_name
 			FROM {$domains} d
 			LEFT JOIN {$items} i ON i.id = d.client_id AND i.kind = 'client'
 			ORDER BY d.name ASC",
 			ARRAY_A
 		);
+		if ( $raw ) {
+			return $rows;
+		}
+		return Kbroo_Bills_Prices::apply( $rows, self::price_list(), self::settings()['domain_markup'] );
 	}
 
 	public static function get_domain( $id ) {
@@ -272,8 +317,10 @@ class Kbroo_Bills_DB {
 			'price'        => isset( $raw['price'] ) ? round( abs( (float) $raw['price'] ), 2 ) : 0,
 			'active'       => empty( $raw['active'] ) ? 0 : 1,
 			'notes'        => isset( $raw['notes'] ) ? sanitize_textarea_field( $raw['notes'] ) : '',
+			// New and imported domains follow the price list unless told otherwise.
+			'use_price_list' => isset( $raw['use_price_list'] ) && ! $raw['use_price_list'] ? 0 : 1,
 		);
-		$formats = array( '%s', '%d', '%s', '%d', '%f', '%f', '%d', '%s' );
+		$formats = array( '%s', '%d', '%s', '%d', '%f', '%f', '%d', '%s', '%d' );
 
 		if ( $id ) {
 			$wpdb->update( self::domains_table(), $data, array( 'id' => (int) $id ), $formats, array( '%d' ) );
@@ -299,7 +346,7 @@ class Kbroo_Bills_DB {
 		$result = array( 'added' => 0, 'updated' => 0, 'error' => $parsed['error'] );
 
 		$existing = array();
-		foreach ( self::get_domains() as $row ) {
+		foreach ( self::get_domains( true ) as $row ) {
 			$existing[ $row['name'] ] = $row;
 		}
 
