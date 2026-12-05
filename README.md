@@ -26,6 +26,33 @@ To build the zip from this repository:
 zip -r kbroo-bills.zip kbroo-bills
 ```
 
+## Updates
+
+From version 1.3.0 the plugin updates itself from this repository's GitHub Releases.
+When a new version is released, **Plugins** shows "There is a new version of Kbroo Bills
+available" with an **update now** link.
+- **How often it checks:** WordPress checks about twice a day. Click **Check for
+  updates** under the plugin's name to check straight away.
+- **Automatic updates:** you can also click **Enable auto-updates** to have WordPress
+  install new versions by itself.
+
+### Releasing a new version
+
+1. Bump the version in both places in `kbroo-bills/kbroo-bills.php` (the `Version:`
+   header and `KBROO_BILLS_VERSION`), commit and push.
+2. Tag the commit with the same version and push the tag:
+
+```bash
+git tag v1.3.1
+```
+
+```bash
+git push origin v1.3.1
+```
+
+The **Release** workflow (`.github/workflows/release.yml`) then checks the tag matches
+the plugin version, runs the tests, builds `kbroo-bills.zip` and publishes the release.
+
 ## Using it
 
 | Screen | What it's for |
