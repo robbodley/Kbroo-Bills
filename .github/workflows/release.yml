@@ -1,10 +1,18 @@
-# Attaches kbroo-bills.zip to a release, so sites running the plugin see the
-# update on their Plugins screen. Runs when a version tag (e.g. v1.3.0) is
-# pushed, or when a release is published on GitHub's website.
+# Publishes a release with kbroo-bills.zip, so sites running the plugin see the
+# update on their Plugins screen.
+#
+# - Push to the plugin branch or main: if the plugin's version has no release
+#   yet, one is created (tag v<version>). Otherwise nothing happens. So
+#   bumping the version in kbroo-bills/kbroo-bills.php is all a release needs.
+# - Pushing a v* tag, or publishing a release on GitHub's website, also works:
+#   the zip is attached to that release.
 name: Release
 
 on:
   push:
+    branches:
+      - main
+      - claude/focused-cannon-7an5gx
     tags:
       - "v*"
   release:
@@ -13,37 +21,67 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check the tag matches the plugin version
+      - name: Read the plugin version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${GITHUB_REF_NAME#v}"
           HEADER=$(sed -n 's/^ \* Version: *//p' kbroo-bills/kbroo-bills.php)
           CONSTANT=$(sed -n "s/.*'KBROO_BILLS_VERSION', '\([^']*\)'.*/\1/p" kbroo-bills/kbroo-bills.php)
-          echo "tag=$TAG header=$HEADER constant=$CONSTANT"
-          if [ "$TAG" != "$HEADER" ] || [ "$TAG" != "$CONSTANT" ]; then
-            echo "::error::Tag v$TAG does not match the plugin version ($HEADER / $CONSTANT)"
+          echo "header=$HEADER constant=$CONSTANT"
+          if [ -z "$HEADER" ] || [ "$HEADER" != "$CONSTANT" ]; then
+            echo "::error::The Version header ($HEADER) and KBROO_BILLS_VERSION ($CONSTANT) must match"
             exit 1
           fi
 
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v$HEADER"
+          fi
+          if [ "${TAG#v}" != "$HEADER" ]; then
+            echo "::error::Tag $TAG does not match the plugin version ($HEADER)"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          # A branch push only releases a version that has no release yet.
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ] \
+            && gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $TAG already exists; nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Lint and test
+        if: steps.version.outputs.skip != 'true'
         run: |
           for f in kbroo-bills/*.php kbroo-bills/includes/*.php; do php -l "$f"; done
           php tests/calculator-test.php
 
       - name: Build zip
+        if: steps.version.outputs.skip != 'true'
         run: zip -r kbroo-bills.zip kbroo-bills
 
       - name: Publish release
+        if: steps.version.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" kbroo-bills.zip --clobber
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" kbroo-bills.zip --clobber
           else
-            gh release create "$GITHUB_REF_NAME" kbroo-bills.zip --title "Kbroo Bills ${GITHUB_REF_NAME#v}" --generate-notes
+            gh release create "$TAG" kbroo-bills.zip --target "$GITHUB_SHA" --title "Kbroo Bills ${TAG#v}" --generate-notes
           fi

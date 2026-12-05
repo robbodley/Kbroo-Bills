@@ -38,31 +38,17 @@ available" with an **update now** link.
 
 ### Releasing a new version
 
-1. Bump the version in both places in `kbroo-bills/kbroo-bills.php` (the `Version:`
-   header and `KBROO_BILLS_VERSION`), commit and push.
-2. Publish a release on GitHub:
-   1. Go to **Releases → Draft a new release**.
-   2. Under **Choose a tag**, type the version with a `v` in front (for example
-      `v1.3.1`) and pick **Create new tag on publish**.
-   3. Set **Target** to the branch with the new version.
-   4. Click **Publish release**.
+Bump the version in both places in `kbroo-bills/kbroo-bills.php` (the `Version:` header
+and `KBROO_BILLS_VERSION`), then commit and push to the plugin branch (or `main`). That's
+all.
 
-   Alternatively, tag the commit from the command line instead of using the website:
+The **Release** workflow (`.github/workflows/release.yml`) runs on every push:
+- If that version has no release yet, it checks the two version numbers match, runs the
+  tests, builds `kbroo-bills.zip` and publishes release `v<version>`.
+- Pushes that don't change the version do nothing.
 
-```bash
-git tag v1.3.1
-```
-
-```bash
-git push origin v1.3.1
-```
-
-Either way, the **Release** workflow (`.github/workflows/release.yml`) then:
-- checks that the tag matches the plugin version
-- runs the tests
-- builds `kbroo-bills.zip` and attaches it to the release, usually within a minute or two
-
-Sites see the update once the zip is attached.
+Publishing a release by hand on GitHub's website (tag `v<version>`), or pushing a `v*`
+tag, still works too. The workflow attaches the zip to it.
 
 ## Using it
 
